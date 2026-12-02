@@ -4,6 +4,7 @@ const {StatusCodes} = require('http-status-codes')
 const flightRepository = new FlightRepository();
 const {compareTime} = require('../utils/helper/helper')
 const {Op} = require('sequelize')
+const {redisHelper,redisClient} = require('../utils/redisClient')
 
 async function createFlight(data){
     try {
@@ -81,9 +82,12 @@ async function getAllFlights(query) {
         let sortArray = sortQuery.map(col => col.split("_"))
         sortFilter = sortArray;
     }    
-
     try {
-        const response = await flightRepository.getAllFlights(customFilter,sortFilter);
+        const key = redisHelper.buildSearchKey(query);
+        const response = await redisHelper.getOrSetCache(key, 60, () =>
+            flightRepository.getAllFlights(customFilter, sortFilter)
+        );
+        // const response = await flightRepository.getAllFlights(customFilter,sortFilter);
         return response;
     } catch (error) {
     
@@ -97,19 +101,22 @@ async function getAllFlights(query) {
 
 async function getFlight(id){
     try {
-        const response = await flightRepository.get(id);
+        const response = await redisHelper.getOrSetCache(`search:flights:item:${id}`, 300, () =>
+            flightRepository.get(id)
+        );
         return response
     } catch (error) {
         if(error.statusCode === StatusCodes.NOT_FOUND){
             throw new AppError('Requested flight is Not found',error.statusCode);
         }
-    throw new AppError('Cannot fetch data of all the flight',StatusCodes.INTERNAL_SERVER_ERROR);
+    throw new AppError(`Cannot fetch data of all the flight`,StatusCodes.INTERNAL_SERVER_ERROR);
     }
 }
 async function updateRemainingSeats(data){
     
     try {
         const response = await flightRepository.updateRemainingSeats(data.flightId,data.seats,data.dec);
+        await redisClient.client.del(`search:flights:item:${data.flightId}`); // after the DB update completes
         return response 
     } catch (error) {
     throw new AppError('Cannot update data of the seats',StatusCodes.INTERNAL_SERVER_ERROR);
